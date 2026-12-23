@@ -5,6 +5,7 @@ import pandas as pd
 import torch.nn as nn
 import torch
 from torch.utils.data import DataLoader, TensorDataset
+from sklearn.metrics import classification_report
 
 labels = pd.read_csv("../anomaly/data/header.csv")["0"].tolist()
 train = np.load("../anomaly/data/raw_train.npy")
@@ -60,7 +61,7 @@ loss_fn = nn.MSELoss()
 learning_rate = 0.001
 optimizer = torch.optim.AdamW(model.parameters(), lr = learning_rate)
 
-epochs = 20
+epochs = 40
 for epoch in range(epochs):
     running = 0.0
     for x_batch, y_batch in loader:
@@ -81,6 +82,13 @@ for epoch in range(epochs):
 
     print(f"Epoch {epoch:02d}: train {running/len(x_train_t):.4f} | val {val_loss:.4f} | val acc {val_acc:.3f}")
 
+model.eval()
+with torch.no_grad():
+    score = model(x_test_t).squeeze(1)
+
+preds = (score>.5).int().numpy()
+y_true = y_test_t.int().numpy()
+print(classification_report(y_true, preds, target_names=["Normal", "Attack"]))
 
 
 
