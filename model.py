@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import torch.nn as nn
 import torch
+from torch.utils.data import DataLoader, TensorDataset
 
 labels = pd.read_csv("../anomaly/data/header.csv")["0"].tolist()
 train = np.load("../anomaly/data/raw_train.npy")
@@ -19,24 +20,25 @@ deduped_train["is_attack"] = (deduped_train["attack_cat"] != 6).astype(int)
 
 X = deduped_train.drop(columns = ["is_attack", "attack_cat", "attack_name"])
 
-encode = ["proto", "service", "state",  "is_ftp_login"]
-print(X["is_ftp_login"].value_counts())
+encode = ["proto", "service", "state", "is_sm_ips_ports", "is_ftp_login"]
+num_cols = [c for c in X.columns if c not in encode] 
 
 X = X.apply(lambda x: np.log1p(x) if x.name not in encode else x)
 X = pd.get_dummies(X, columns = encode, drop_first = True)
 
-x_train, x_test, y_train, y_test = train_test_split(X, deduped_train["attack_cat"], stratify = deduped_train["attack_cat"], random_state = 42, test_size = .2)
+x_train, x_test, y_train, y_test = train_test_split(X, deduped_train["is_attack"], stratify = deduped_train["attack_cat"], random_state = 42, test_size = .2)
+
+scaler = StandardScaler().fit(x_train[num_cols])
+
+x_train[num_cols] = scaler.transform(x_train[num_cols])
+x_test[num_cols] = scaler.transform(x_test[num_cols])
+
 
 x_train = x_train.to_numpy(dtype = "float32")
 y_train = y_train.to_numpy(dtype = "float32")
 
 x_test = x_test.to_numpy(dtype = "float32")
 y_test = y_test.to_numpy(dtype = "float32")
-
-scaler = StandardScaler()
-
-scaler.fit(x_train)
-scaler.transform(x_test)
 
 
 x_train_t = torch.tensor(x_train, dtype = torch.float32)
@@ -45,26 +47,39 @@ x_test_t = torch.tensor(x_test, dtype = torch.float32)
 y_train_t = torch.tensor(y_train, dtype = torch.float32)
 y_test_t = torch.tensor(y_test, dtype = torch.float32)
 
+dataset = TensorDataset(x_train_t, y_train_t)
+loader = DataLoader(dataset, batch_size = 256, shuffle = True)
 
-# model = nn.Sequential(
-#     nn.Linear(),
-#     nn.ReLU(),
-#     nn.Linear()
-# )
+model = nn.Sequential(
+    nn.Linear(x_train_t.shape[1], 64),
+    nn.ReLU(),
+    nn.Linear(64, 1)
+)
 
-# loss_fn = nn.MSELoss()
-# learning_rate = 0.01
-# optimizer = torch.optim.AdamW(model.parameters(), lr = learning_rate)
+loss_fn = nn.MSELoss()
+learning_rate = 0.001
+optimizer = torch.optim.AdamW(model.parameters(), lr = learning_rate)
 
-# epochs = 100
-# for epoch in range(epochs):
-#     pred = model(x_train_t)
+epochs = 20
+for epoch in range(epochs):
+    running = 0.0
+    for x_batch, y_batch in loader:
+        pred = model(x_batch).squeeze(1)
 
-#     loss = loss_fn(pred, y_train_t)
+        loss = loss_fn(pred, y_batch)
 
-#     optimizer.zero_grad()
-#     loss.backward()
-#     optimizer.step()
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        running += loss.item() * len(x_batch)
+
+    with torch.no_grad():
+        logits = model(x_test_t).squeeze(1)
+        val_loss = loss_fn(logits, y_test_t).item()
+        val_acc = ((logits > 0.5).float() == y_test_t).float().mean().item()
+
+    print(f"Epoch {epoch:02d}: train {running/len(x_train_t):.4f} | val {val_loss:.4f} | val acc {val_acc:.3f}")
 
 
 
