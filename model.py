@@ -49,19 +49,23 @@ y_train_t = torch.tensor(y_train, dtype = torch.float32)
 y_test_t = torch.tensor(y_test, dtype = torch.float32)
 
 dataset = TensorDataset(x_train_t, y_train_t)
-loader = DataLoader(dataset, batch_size = 256, shuffle = True)
+loader = DataLoader(dataset, batch_size = 128, shuffle = True)
 
 model = nn.Sequential(
-    nn.Linear(x_train_t.shape[1], 64),
+    nn.Linear(x_train_t.shape[1], 128),
     nn.ReLU(),
-    nn.Linear(64, 1)
+    nn.Linear(128, 64),
+    nn.ReLU(),
+    nn.Linear(64,32),
+    nn.ReLU(),
+    nn.Linear(32,1)
 )
 
-loss_fn = nn.MSELoss()
-learning_rate = 0.001
+loss_fn = nn.BCEWithLogitsLoss()
+learning_rate = 0.0001
 optimizer = torch.optim.AdamW(model.parameters(), lr = learning_rate)
 
-epochs = 40
+epochs = 200
 for epoch in range(epochs):
     running = 0.0
     for x_batch, y_batch in loader:
@@ -78,7 +82,7 @@ for epoch in range(epochs):
     with torch.no_grad():
         logits = model(x_test_t).squeeze(1)
         val_loss = loss_fn(logits, y_test_t).item()
-        val_acc = ((logits > 0.5).float() == y_test_t).float().mean().item()
+        val_acc = ((logits > 0).float() == y_test_t).float().mean().item()
 
     print(f"Epoch {epoch:02d}: train {running/len(x_train_t):.4f} | val {val_loss:.4f} | val acc {val_acc:.3f}")
 
