@@ -5,7 +5,9 @@ import pandas as pd
 import torch.nn as nn
 import torch
 from torch.utils.data import DataLoader, TensorDataset
-from sklearn.metrics import classification_report
+from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.ensemble import RandomForestClassifier
+
 
 labels = pd.read_csv("../anomaly/data/header.csv")["0"].tolist()
 train = np.load("../anomaly/data/raw_train.npy")
@@ -27,7 +29,7 @@ num_cols = [c for c in X.columns if c not in encode]
 X = X.apply(lambda x: np.log1p(x) if x.name not in encode else x)
 X = pd.get_dummies(X, columns = encode, drop_first = True)
 
-x_train, x_test, y_train, y_test = train_test_split(X, deduped_train["is_attack"], stratify = deduped_train["attack_cat"], random_state = 42, test_size = .2)
+x_train, x_test, y_train, y_test = train_test_split(X, deduped_train["attack_cat"], stratify = deduped_train["attack_cat"], random_state = 42, test_size = .2)
 
 scaler = StandardScaler().fit(x_train[num_cols])
 
@@ -36,20 +38,21 @@ x_test[num_cols] = scaler.transform(x_test[num_cols])
 
 
 x_train = x_train.to_numpy(dtype = "float32")
-y_train = y_train.to_numpy(dtype = "float32")
+y_train = y_train.to_numpy(dtype = "int64")
 
 x_test = x_test.to_numpy(dtype = "float32")
-y_test = y_test.to_numpy(dtype = "float32")
+y_test = y_test.to_numpy(dtype = "int64")
 
 
 x_train_t = torch.tensor(x_train, dtype = torch.float32)
 x_test_t = torch.tensor(x_test, dtype = torch.float32)
 
-y_train_t = torch.tensor(y_train, dtype = torch.float32)
-y_test_t = torch.tensor(y_test, dtype = torch.float32)
+y_train_t = torch.tensor(y_train, dtype = torch.long)
+y_test_t = torch.tensor(y_test, dtype = torch.long)
+
 
 dataset = TensorDataset(x_train_t, y_train_t)
-loader = DataLoader(dataset, batch_size = 128, shuffle = True)
+loader = DataLoader(dataset, batch_size = 256, shuffle = True)
 
 model = nn.Sequential(
     nn.Linear(x_train_t.shape[1], 128),
@@ -58,19 +61,20 @@ model = nn.Sequential(
     nn.ReLU(),
     nn.Linear(64,32),
     nn.ReLU(),
-    nn.Linear(32,1)
+    nn.Linear(32,10)
 )
 
-loss_fn = nn.BCEWithLogitsLoss()
-learning_rate = 0.0001
+loss_fn = nn.CrossEntropyLoss()
+learning_rate = 0.001
 optimizer = torch.optim.AdamW(model.parameters(), lr = learning_rate)
 
-epochs = 200
+epochs = 80
 for epoch in range(epochs):
     running = 0.0
     for x_batch, y_batch in loader:
-        pred = model(x_batch).squeeze(1)
+        pred = model(x_batch)
 
+    
         loss = loss_fn(pred, y_batch)
 
         optimizer.zero_grad()
@@ -80,20 +84,34 @@ for epoch in range(epochs):
         running += loss.item() * len(x_batch)
 
     with torch.no_grad():
-        logits = model(x_test_t).squeeze(1)
+        logits = model(x_test_t)
         val_loss = loss_fn(logits, y_test_t).item()
-        val_acc = ((logits > 0).float() == y_test_t).float().mean().item()
+        val_acc = (logits.argmax(dim = 1) == y_test_t).float().mean().item()
 
     print(f"Epoch {epoch:02d}: train {running/len(x_train_t):.4f} | val {val_loss:.4f} | val acc {val_acc:.3f}")
 
 model.eval()
 with torch.no_grad():
-    score = model(x_test_t).squeeze(1)
+    score = model(x_test_t)
+    prob = torch.softmax(score, dim = 1)
+    p_attack = 1 - prob[:,6]
 
-preds = (score>.5).int().numpy()
-y_true = y_test_t.int().numpy()
-print(classification_report(y_true, preds, target_names=["Normal", "Attack"]))
+flag = p_attack > 0.5
+attack_types = prob[flag].argmax(dim = 1)
 
+from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.ensemble import RandomForestClassifier
 
+model.eval()
+with torch.no_grad():
+    score = model(x_test_t)                 
 
+pred = score.argmax(dim=1).numpy()          
 
+print(classification_report(y_test, pred, target_names=list(class_names.values()), zero_division=0, digits=3))
+print(confusion_matrix(y_test, pred))
+
+forest10 = RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=42)
+forest10.fit(x_train, y_train.astype(int))     
+
+print(classification_report(y_test, forest10.predict(x_test), target_names=list(class_names.values()), zero_division=0, digits=3))
